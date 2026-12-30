@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marwar Ring</title>
+<meta name="claude:search" content="Marwar Ring is a 3D open-wheel racing game for a phone held sideways. The left thumb steers, the right thumb accelerates and brakes, and a race is three laps of a desert track in Rajasthan against five rival cars. The car is yellow and blue, seen from behind or from the cockpit, in realistic afternoon light, with engine sound and lap times, past dunes, a hill fort and a blue village. Other names: car racing game, open-wheel race, desert circuit, browser driving game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b1b4d">
+<link rel="modulepreload" href="lib/three.module.min.js">
+<link rel="modulepreload" href="lib/three.core.min.js">
+<!-- Files of the newest version, so the browser fetches everything at once -->
+<link rel="modulepreload" href="v06/screen.js">
+<link rel="modulepreload" href="v06/sim.js">
+<link rel="modulepreload" href="v06/tuning.js">
+<link rel="modulepreload" href="v06/car.js">
+<link rel="modulepreload" href="v06/rivals.js">
+<link rel="modulepreload" href="v06/pack.js">
+<link rel="modulepreload" href="v06/world.js">
+<link rel="modulepreload" href="v06/tools.js">
+<link rel="modulepreload" href="v06/place.js">
+<link rel="modulepreload" href="v06/sound.js">
+<link rel="preload" href="lib/teko-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #0b1b4d; color-scheme: dark; }
+  #wait { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; font: 600 22px/1.4 'Arial Narrow', sans-serif; color: #f5c518; }
+  #wait button { font: inherit; margin-top: 14px; padding: 10px 24px; min-height: 48px; border: 0; border-radius: 8px; background: #f5c518; color: #0b1b4d; }
+</style>
+</head>
+<body>
+<div id="wait">Loading Marwar Ring</div>
+<div id="game"></div>
+<script type="module">
+// Opens the newest version. Old versions stay in their own folders.
+// Endings for the link:  #v01  #v01-photo-1 (to 6)  #v01-test  #run-v01-1 (a saved run)
+const VERSIONS = ['v01', 'v02', 'v03', 'v04', 'v05', 'v06'];
+
+const name = location.hash.slice(1);
+const run = name.match(/^run-(v\d+)-(\d+)$/);
+const part = name.match(/^(v\d+)(?:-(photo|test)(?:-([1-6]))?)?$/);
+const asked = (run || part || [])[1];
+const version = VERSIONS.includes(asked) ? asked : VERSIONS.at(-1);
+const wait = document.getElementById('wait');
+
+try {
+  const style = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${version}/style.css` });
+  const styled = new Promise((ok, no) => { style.onload = ok; style.onerror = () => no(new Error('style did not load')); });
+  document.head.append(style);
+  const [game] = await Promise.all([import(`./${version}/screen.js`), styled]);
+  const options = { mode: part?.[2] || 'play', photo: Number(part?.[3] || 1) };
+  if (run) {
+    const file = await fetch(`runs/${version}-${run[2]}.txt`);
+    if (!file.ok) throw new Error('this saved run does not exist');
+    options.mode = 'replay';
+    options.runText = await file.text();
+  }
+  await game.start(document.getElementById('game'), options);
+  wait.remove();
+} catch (error) {
+  wait.textContent = `The game could not start: ${error.message}`;
+  const again = Object.assign(document.createElement('button'), { textContent: 'Try again', onclick: () => location.reload() });
+  wait.append(document.createElement('br'), again);
+}
+addEventListener('hashchange', () => location.reload());
+</script>
+</body>
+</html>

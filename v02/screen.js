@@ -1,0 +1,537 @@
+// screen.js - the page: picture, cameras, thumbs, menus, photo mode and saved runs.
+// The rules of the race are in sim.js, the car in car.js, the world in world.js, the numbers in tuning.js.
+
+import * as THREE from '../lib/three.module.min.js';
+import { VERSION, RACE, CAR, TOUCH, CAMERA, BODY, GEARS, PICTURE, PHOTOS } from './tuning.js';
+import {
+  STEP, STEER_MAX, buildTrack, newRace, newCar, stepRace, drive, runToText, runFromText, savedInput, checkRun,
+} from './sim.js';
+import { makeCar } from './car.js';
+import { makeWorld, makeGarage, SUN } from './world.js';
+
+// ===== PAGE =====
+
+// Pedals: metal plates with rubber studs. Drawn here, so they stay sharp on every screen.
+const pedal = (id, w, h, cols, rows, edge) => {
+  const studs = Array.from({ length: cols * rows }, (_, i) => {
+    const x = w / 2 + ((i % cols) - (cols - 1) / 2) * 17, y = h * 0.5 + (Math.floor(i / cols) - (rows - 1) / 2) * 17;
+    return `<circle cx="${x}" cy="${y + 1.4}" r="5" fill="#eef3fb" opacity=".55"/><circle cx="${x}" cy="${y}" r="5" fill="#20242c"/>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><linearGradient id="${id}m" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#e9edf3"/><stop offset=".45" stop-color="#9aa3b1"/><stop offset=".55" stop-color="#c6ccd6"/><stop offset="1" stop-color="#6b7482"/></linearGradient></defs>
+    <path d="M14 3H${w - 14}Q${w - 4} 3 ${w - 5} 13L${w - 11} ${h - 14}Q${w - 12} ${h - 3} ${w - 23} ${h - 3}H23Q12 ${h - 3} 11 ${h - 14}L5 13Q4 3 14 3Z" fill="url(#${id}m)" stroke="${edge}" stroke-width="4"/>${studs}</svg>`;
+};
+const WHEEL = `<svg viewBox="-100 -64 200 128" aria-hidden="true"><defs><linearGradient id="grip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a505c"/><stop offset="1" stop-color="#15181e"/></linearGradient></defs>
+  <path fill="url(#grip)" stroke="#9aa6ba" stroke-width="2" fill-rule="evenodd" d="M-58 -52H58Q86 -50 92 -22Q98 10 86 40Q78 58 62 56Q48 54 42 42H-42Q-48 54 -62 56Q-78 58 -86 40Q-98 10 -92 -22Q-86 -50 -58 -52ZM52 -24Q74 -26 76 -8Q78 14 70 30Q64 36 56 26Q50 4 52 -24ZM-52 -24Q-74 -26 -76 -8Q-78 14 -70 30Q-64 36 -56 26Q-50 4 -52 -24Z"/>
+  <path fill="none" stroke="#f7b500" stroke-width="5" stroke-linecap="round" d="M-20 -52H20M-89 -16Q-93 8 -84 34M89 -16Q93 8 84 34"/>
+  <rect x="-30" y="-36" width="60" height="34" rx="4" fill="#07174a" stroke="#4c86ff" stroke-width="2"/>
+  <circle cx="-20" cy="16" r="6" fill="#f7b500"/><circle cx="0" cy="18" r="7" fill="#6b7482"/><circle cx="20" cy="16" r="6" fill="#4c86ff"/></svg>`;
+
+const PAGE = `
+  <canvas id="view"></canvas>
+  <div id="hud" hidden>
+    <div id="lap">Lap <b id="lapNow">1</b>/<span id="lapAll">3</span></div>
+    <div id="dash"><div id="revs">${'<i></i>'.repeat(12)}</div><b id="gear">N</b><span><b id="speedNow">0</b> km/h</span></div>
+    <button id="view2" aria-label="Change camera"><svg viewBox="0 0 48 48"><path fill="currentColor" d="M6 15h24a3 3 0 0 1 3 3v3l9-6v18l-9-6v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V18a3 3 0 0 1 3-3Z"/></svg></button>
+    <button id="pause" aria-label="Pause"><i></i><i></i></button>
+    <div id="big"></div>
+    <div id="note"></div>
+  </div>
+  <div id="controls" hidden>
+    <div id="wheel"><s></s><div>${WHEEL}</div></div>
+    <div id="brake" class="pedal">${pedal('b', 104, 96, 4, 4, '#1a4fd6')}<em>Brake</em></div>
+    <div id="go" class="pedal">${pedal('g', 82, 150, 3, 7, '#f7b500')}<em>Go</em></div>
+  </div>
+  <div id="menu" hidden></div>
+  <div id="tag">${VERSION}</div>
+  <pre id="broken" hidden></pre>`;
+
+const VIEW_KEY = 'marwar-ring-view';
+const RUN_KEY = 'marwar-ring-last-run';
+const keep = {                                 // saved data can be missing here, so never trust it
+  read(key = RUN_KEY) { try { return localStorage.getItem(key); } catch { return null; } },
+  write(text, key = RUN_KEY) { try { localStorage.setItem(key, text); } catch { /* fine without it */ } },
+};
+
+export async function start(root, { mode = 'play', photo = 1, runText = '' } = {}) {
+  root.innerHTML = PAGE;
+  const $ = (id) => root.querySelector('#' + id);
+  const errors = [];
+  const fail = (text) => {
+    errors.push(String(text).slice(0, 300));
+    $('broken').hidden = false;
+    $('broken').textContent = `${VERSION} problem: ${errors[0]}`;
+  };
+  addEventListener('error', (e) => fail(e.message));
+  addEventListener('unhandledrejection', (e) => fail(e.reason?.message || e.reason));
+
+  // ----- 3D setup -----
+  try {                                        // the car's design uses this font, so wait for it (but not for long)
+    await Promise.race([document.fonts.load('600 80px Teko', 'MARWAR'), new Promise((ok) => setTimeout(ok, 1500))]);
+  } catch { /* another font is used instead */ }
+  const track = buildTrack();
+  const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, stencil: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  const camera = new THREE.PerspectiveCamera(CAMERA.viewSlow, 2, 0.3, 1400);
+  const world = makeWorld(renderer, track);
+  const model = makeCar();
+  const garage = makeGarage(renderer, () => {  // the car again, upside down, as its reflection in the floor
+    model.pose({ x: 0, z: 0, heading: 0, steer: -0.35 });
+    const twin = model.group.clone(true);
+    twin.traverse((m) => { if (m.geometry?.type === 'PlaneGeometry' && m.renderOrder === 1) m.visible = false; });
+    twin.scale.y = -1;
+    return twin;
+  });
+  world.scene.add(model.shadow);
+  let scene = garage.scene;
+  const stand = (place) => {                   // puts the car in the race or in the garage
+    scene = place.scene;
+    scene.add(model.group);
+  };
+
+  // ----- screen size -----
+  // If the phone does not turn the page, the game turns the picture itself.
+  const stage = { w: 0, h: 0, turned: false };
+  let sharp = Math.min(devicePixelRatio || 1, PICTURE.sharpest);
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    if (!w || !h) return;
+    stage.turned = h > w && matchMedia('(pointer: coarse)').matches;
+    stage.w = stage.turned ? h : w;
+    stage.h = stage.turned ? w : h;
+    root.style.width = stage.w + 'px';
+    root.style.height = stage.h + 'px';
+    root.style.transform = stage.turned ? 'rotate(90deg) translateY(-100%)' : '';
+    root.style.setProperty('--u', Math.min(stage.h, stage.w * 0.54) / 100 + 'px');
+    root.classList.toggle('narrow', stage.w < stage.h * 1.6);
+    renderer.setPixelRatio(sharp);
+    renderer.setSize(stage.w, stage.h, false);
+    camera.aspect = stage.w / stage.h;
+    camera.updateProjectionMatrix();
+    restWheel();
+  }
+  const toStage = (e) => (stage.turned ? [e.clientY, innerWidth - e.clientX] : [e.clientX, e.clientY]);
+
+  // ===== THUMBS =====
+  const thumbs = new Map();                    // pointer id -> what this thumb does
+  const input = { steer: 0, go: false, brake: false };
+  const keys = {};
+
+  const restWheel = () => { $('wheel').style.transform = `translate(${stage.w * 0.2}px, ${stage.h * 0.7}px)`; };
+  function readThumbs() {
+    let steer = 0, go = false, brake = false;
+    for (const t of thumbs.values()) {
+      if (t.steers) {
+        const d = t.x - t.fromX;
+        const past = Math.max(0, Math.abs(d) - TOUCH.steerDead);
+        steer = Math.sign(d) * Math.min(1, past / (TOUCH.steerReach - TOUCH.steerDead));
+      } else if (t.x > stage.w * (TOUCH.steerSide + (1 - TOUCH.steerSide) * TOUCH.brakePart)) go = true;
+      else brake = true;
+    }
+    if (keys.ArrowLeft || keys.a) steer = -1;
+    if (keys.ArrowRight || keys.d) steer = 1;
+    if (keys.ArrowUp || keys.w) go = true;
+    if (keys.ArrowDown || keys.s) brake = true;
+    if (brake) go = false;
+    input.steer = Math.round(steer * STEER_MAX);
+    input.go = go;
+    input.brake = brake;
+    $('go').classList.toggle('on', go);
+    $('brake').classList.toggle('on', brake);
+    $('wheel').lastElementChild.style.transform = `rotate(${steer * 75}deg)`;
+  }
+  const down = (e) => {
+    if (!game.racing || game.paused || e.target.closest('button')) return;
+    e.preventDefault();
+    const [x, y] = toStage(e);
+    const t = { x, y, fromX: x, steers: x < stage.w * TOUCH.steerSide };
+    if (t.steers) for (const [id, o] of thumbs) if (o.steers) thumbs.delete(id);   // the newest thumb steers
+    thumbs.set(e.pointerId, t);
+    if (t.steers) {
+      $('wheel').style.transform = `translate(${x}px, ${y}px)`;
+      $('wheel').classList.add('on');
+    }
+    readThumbs();
+  };
+  const move = (e) => {
+    const t = thumbs.get(e.pointerId);
+    if (!t) return;
+    [t.x, t.y] = toStage(e);
+    if (t.steers) {                            // thumb went too far: the centre follows it
+      const d = t.x - t.fromX, reach = TOUCH.steerReach * 1.15;
+      if (Math.abs(d) > reach) {
+        t.fromX = t.x - Math.sign(d) * reach;
+        $('wheel').style.transform = `translate(${t.fromX}px, ${t.y}px)`;
+      }
+    }
+    readThumbs();
+  };
+  const up = (e) => {
+    const t = thumbs.get(e.pointerId);
+    if (!t) return;
+    thumbs.delete(e.pointerId);
+    if (t.steers) { $('wheel').classList.remove('on'); restWheel(); }
+    readThumbs();
+  };
+  const letGo = () => { thumbs.clear(); for (const k in keys) keys[k] = false; $('wheel').classList.remove('on'); restWheel(); readThumbs(); };
+  root.addEventListener('pointerdown', down);
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+  addEventListener('contextmenu', (e) => { if (!e.target.closest?.('textarea')) e.preventDefault(); });
+  const key = (e, on) => {
+    if (e.target.closest?.('textarea')) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (on && k === 'c' && game.racing) return changeView();
+    if (!/^(Arrow(Left|Right|Up|Down)|[wasd])$/.test(k)) return;
+    if (game.racing) e.preventDefault();
+    keys[k] = on;
+    readThumbs();
+  };
+  addEventListener('keydown', (e) => key(e, true));
+  addEventListener('keyup', (e) => key(e, false));
+
+  // ===== GAME STATE =====
+  const game = {
+    mode, race: null, run: null, racing: false, paused: false, endWait: 0,
+    was: null,                                 // the car one step earlier, for smooth pictures
+    cockpit: keep.read(VIEW_KEY) === 'cockpit', gear: 1,
+    rolled: 0, frames: [], loadedIn: 0,
+  };
+  const remember = () => { const c = game.race.car; game.was = { x: c.x, z: c.z, heading: c.heading, steer: c.steer, rolled: game.rolled }; };
+
+  function begin(kind, run = null) {
+    game.mode = kind;
+    game.run = run;
+    game.race = newRace(track, kind === 'test' ? 1 : run ? run.laps : RACE.laps);
+    game.rolled = 0;
+    game.endWait = 0;
+    game.frames = [];
+    game.racing = true;
+    game.paused = false;
+    bank = 0;
+    world.signs.standUp();
+    stand(world);
+    body.dive = body.lean = 0;
+    game.gear = 1;
+    remember();
+    chase.ready = false;
+    letGo();
+    $('menu').hidden = true;
+    $('hud').hidden = false;
+    $('controls').hidden = kind !== 'play';
+    $('lapAll').textContent = game.race.laps;
+  }
+
+  function stepOnce() {
+    const race = game.race;
+    remember();
+    let now = input;
+    if (game.mode === 'test') now = drive(race);
+    else if (game.mode === 'replay') now = savedInput(race, game.run);
+    stepRace(race, now);
+    game.rolled += race.car.speed * STEP;
+    if (race.car.jumped) { remember(); chase.ready = false; say('Back on the road'); }
+    if (Math.abs(race.car.off) > track.half) world.signs.touch(race.car.x, race.car.z, race.car.index);
+    if (race.phase === 'finished' && ++game.endWait === 150) finish();
+  }
+
+  function finish() {
+    game.racing = false;
+    $('controls').hidden = true;
+    letGo();
+    if (game.mode === 'play') {
+      const text = runToText(game.race, phoneInfo());
+      keep.write(text);
+      showEnd(text);
+    } else if (game.mode === 'test') {
+      showMenu('Test lap done', [`Errors: ${errors.length}`, frameLine()], []);
+    } else {
+      const r = checkRun(track, game.run);
+      showMenu('Replay done', [r.same ? 'Same race as the saved run.' : `Not the same race. It changed at step ${r.wrongAt}.`], []);
+    }
+  }
+
+  // ----- frames per second -----
+  function frameStats() {
+    const f = game.frames.slice(5).sort((a, b) => a - b);
+    if (!f.length) return { fps: 0, low: 0, slow: 0 };
+    const mean = f.reduce((a, b) => a + b, 0) / f.length;
+    return {
+      fps: Math.round(1000 / mean), low: Math.round(1000 / f[Math.floor(f.length * 0.99)]), slow: f.filter((v) => v > 50).length,
+    };
+  }
+  const frameLine = () => { const s = frameStats(); return `Frames per second: ${s.fps} (lowest ${s.low})`; };
+  function phoneInfo() {
+    const s = frameStats();
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      date: new Date().toISOString().slice(0, 16),
+      fps: `${s.fps} low ${s.low} slowframes ${s.slow}`,
+      screen: `${stage.w}x${stage.h} sharp ${sharp.toFixed(2)}${stage.turned ? ' turned' : ''}${game.simple ? ' simple' : ''}`,
+      view: game.cockpit ? 'cockpit' : 'behind',
+      load: `${game.loadedIn.toFixed(1)}`,
+      gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown',
+      errors: errors.length ? errors.join(' | ').replace(/\s+/g, ' ') : 'none',
+    };
+  }
+
+  // ===== MENUS =====
+  const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
+  function showMenu(title, lines, buttons, extra) {
+    const box = el('div', '', { className: 'card' });
+    box.append(el('h1', title), ...lines.map((t) => el('p', t)));
+    const row = el('div', '', { className: 'row' });
+    buttons.forEach(([text, act, id], i) => row.append(el('button', text, { onclick: (e) => act(e.target), id: id || '', className: i ? '' : 'main' })));
+    box.append(row);
+    if (extra) box.append(extra);
+    $('menu').className = '';
+    $('menu').replaceChildren(box);
+    $('menu').hidden = false;
+  }
+
+  async function fullScreen() {
+    try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* play in the page */ }
+    try { await screen.orientation.lock('landscape'); } catch { /* the game turns the picture itself */ }
+  }
+
+  function showStart() {
+    game.racing = false;
+    game.race = newRace(track);
+    game.rolled = 0;
+    remember();
+    $('hud').hidden = true;
+    $('controls').hidden = true;
+    stand(garage);
+    const how = el('ul', '');
+    how.append(el('li', 'Left thumb: slide left or right to steer'), el('li', 'Right thumb: hold Go, move to Brake'));
+    const buttons = [['Start race', () => { fullScreen(); begin('play'); }, 'startRace']];
+    const last = keep.read();
+    if (last) buttons.push(['Copy my last run', (b) => copy(last, b), 'copyLast']);
+    showMenu('Marwar Ring', [`${RACE.laps} laps in the Rajasthan desert`], buttons, how);
+    $('menu').className = 'start';
+    $('menu').firstChild.append(el('small', 'Unofficial game. Not connected with Formula 1.'));
+    $('menu').append(document.createElement('claude-share'));
+  }
+
+  function showEnd(text) {
+    showMenu('Race finished', [`${game.race.lap} laps done. ${frameLine()}`], [
+      ['Copy my run', (b) => copy(text, b), 'copyRun'],
+      ['Race again', () => { fullScreen(); begin('play'); }, 'again'],
+    ]);
+  }
+
+  function showPause() {
+    if (!game.racing || game.paused || game.mode !== 'play' || game.race.phase === 'finished') return;
+    game.paused = true;
+    letGo();
+    $('controls').hidden = true;
+    showMenu('Paused', [], [
+      ['Continue', () => { fullScreen(); game.paused = false; $('menu').hidden = true; $('controls').hidden = false; }, 'continue'],
+      ['Start again', () => { fullScreen(); begin('play'); }, 'restart'],
+      ['Copy my run so far', (b) => copy(runToText(game.race, phoneInfo()), b), 'copyPart'],
+    ]);
+  }
+  $('pause').onclick = showPause;
+  function changeView() {
+    game.cockpit = !game.cockpit;
+    chase.ready = false;
+    root.classList.toggle('cockpit', game.cockpit);
+    keep.write(game.cockpit ? 'cockpit' : 'behind', VIEW_KEY);
+  }
+  $('view2').onclick = changeView;
+  root.classList.toggle('cockpit', game.cockpit);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) showPause(); });
+
+  async function copy(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied. Paste it in the chat';
+    } catch {                                  // copying refused: show the text so it can be copied by hand
+      const menu = $('menu'), before = [...menu.childNodes], look = menu.className;
+      const area = el('textarea', '', { id: 'byHand', readOnly: true, value: text });
+      showMenu('Copy by hand', ['Hold the text, choose Select all, then Copy.'], [
+        ['Back', () => { menu.className = look; menu.replaceChildren(...before); }, 'back'],
+      ], area);
+      area.focus();
+      area.select();
+    }
+  }
+
+  // ===== HUD =====
+  let noteUntil = 0;
+  const say = (text) => { $('note').textContent = text; noteUntil = performance.now() + 1500; };
+  const set = (id, text) => { const n = $(id); if (n.textContent !== text) n.textContent = text; };
+  function drawHud() {
+    const race = game.race, wait = race.startStep - race.step;
+    set('lapNow', String(Math.min(race.lap + 1, race.laps)));
+    const kmh = Math.round(Math.abs(race.car.speed) * 3.6);
+    while (game.gear < GEARS.length && kmh > GEARS[game.gear - 1]) game.gear++;
+    while (game.gear > 1 && kmh < GEARS[game.gear - 2] - 6) game.gear--;
+    const low = game.gear > 1 ? GEARS[game.gear - 2] * 0.62 : 0;
+    const revs = Math.max(0.05, Math.min(1, (kmh - low) / (GEARS[game.gear - 1] - low)));
+    const gear = race.car.speed < -0.5 ? 'R' : kmh < 1 ? 'N' : String(game.gear), lit = Math.round(revs * 12);
+    set('speedNow', String(kmh));
+    set('gear', gear);
+    if (lit !== game.lit) { game.lit = lit; [...$('revs').children].forEach((n, i) => n.classList.toggle('on', i < lit)); }
+    if (game.cockpit) model.screen(gear, kmh, revs);
+    const lamps = race.phase === 'countdown' ? Math.min(5, 1 + Math.floor((race.step / race.startStep) * 5.2)) : 0;
+    if (lamps !== game.lamps) { game.lamps = lamps; world.lights(lamps); }
+    set('big', race.phase === 'finished' ? 'Finish' : wait > 0 ? String(Math.ceil(wait * STEP)) : wait > -50 ? 'Go' : '');
+    if (race.car.wrongWay && race.phase === 'racing') { noteUntil = performance.now() + 200; set('note', 'Wrong way'); }
+    if (performance.now() > noteUntil) set('note', '');
+  }
+
+  // ===== CAMERA =====
+  const chase = { ready: false, yaw: 0, view: CAMERA.viewSlow };
+  const body = { dive: 0, lean: 0 };
+  const turnTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  const eye = new THREE.Vector3(), aim = new THREE.Vector3();
+  function setView(fov, near) {
+    if (Math.abs(camera.fov - fov) < 0.01 && camera.near === near) return;
+    camera.fov = fov; camera.near = near; camera.updateProjectionMatrix();
+  }
+  function drawCar(t, dt) {
+    const c = game.race.car, w = game.was;
+    const x = w.x + (c.x - w.x) * t, z = w.z + (c.z - w.z) * t;
+    const heading = w.heading + turnTo(w.heading, c.heading) * t;
+    const steer = w.steer + (c.steer - w.steer) * t, rolled = w.rolled + (game.rolled - w.rolled) * t;
+    const pace = Math.min(1, Math.abs(c.speed) / CAR.topSpeed);
+
+    // The body dives under braking, leans in corners and shakes with speed (more on sand).
+    const k = 1 - Math.exp(-BODY.soft * dt);
+    const pull = c.brake * (CAR.brakeBase + CAR.brakeAir * c.speed ** 2) * (c.speed > 1 ? 1 : 0) - c.throttle * CAR.enginePush * (1 - pace * pace);
+    body.dive += (pull * BODY.dive - body.dive) * k;
+    body.lean += (c.speed * c.yaw * BODY.lean - body.lean) * k;
+    const shake = BODY.shake * pace * (c.sand ? 9 : 1), lift = shake * (Math.sin(rolled * 1.7) + Math.sin(rolled * 0.63) * 0.8);
+    model.pose({ x, z, heading, steer, rolled, lean: body.lean, dive: body.dive, lift });
+    model.castShadow(SUN);
+    model.head.visible = !game.cockpit;
+
+    const soft = 1 - Math.exp(-3 * dt);
+    if (!chase.ready) { chase.yaw = heading; chase.view = game.cockpit ? CAMERA.eyeSlow : CAMERA.viewSlow; chase.ready = true; }
+    if (game.cockpit) {
+      const e = CAMERA.eye;
+      model.chassis.updateWorldMatrix(true, false);
+      eye.set(e[0], e[1], e[2]).applyMatrix4(model.chassis.matrixWorld);
+      const a = heading - steer * CAMERA.lookIn;
+      aim.set(eye.x + Math.sin(a) * 4, CAMERA.eye[1] - CAMERA.eyeLook - body.dive * 2.4, eye.z + Math.cos(a) * 4);
+      camera.up.set(Math.cos(a) * body.lean * 0.5, 1, -Math.sin(a) * body.lean * 0.5);
+      camera.position.copy(eye);
+      camera.lookAt(aim);
+      camera.up.set(0, 1, 0);
+      chase.view += (CAMERA.eyeSlow + (CAMERA.eyeFast - CAMERA.eyeSlow) * pace - chase.view) * soft;
+      setView(chase.view, 0.07);
+      return;
+    }
+    chase.yaw += turnTo(chase.yaw, heading) * (1 - Math.exp(-CAMERA.follow * dt));
+    chase.view += (CAMERA.viewSlow + (CAMERA.viewFast - CAMERA.viewSlow) * pace - chase.view) * soft;
+    const fx = Math.sin(chase.yaw), fz = Math.cos(chase.yaw);
+    camera.position.set(x - fx * CAMERA.back, CAMERA.up + lift * 0.6, z - fz * CAMERA.back);
+    camera.lookAt(x + fx * CAMERA.lookAhead, CAMERA.lookUp, z + fz * CAMERA.lookAhead);
+    setView(chase.view, 0.3);
+  }
+  function drawStart(now) {
+    model.pose({ x: 0, z: 0, heading: 0, steer: -0.35 });
+    model.head.visible = true;
+    const a = -0.7 + Math.sin(now / 6400) * 0.14, far = 7.1 * Math.max(1, Math.min(1.5, 2.05 / camera.aspect));
+    camera.position.set(Math.sin(a) * far, 1.2, Math.cos(a) * far);
+    const rx = Math.cos(a), rz = -Math.sin(a), push = Math.min(1.75, camera.aspect * 0.85);
+    camera.lookAt(-rx * push, 0.72, -rz * push);   // look a little to one side, so the car sits right of the menu
+    setView(38, 0.3);
+  }
+  function drawPhoto(n) {
+    const p = PHOTOS[n - 1];
+    const at = (metres, side) => {
+      const c = newCar(track, metres);
+      return [c.x - Math.cos(c.heading) * side, c.z + Math.sin(c.heading) * side, c.heading];
+    };
+    const m = p.at * track.length;
+    const [cx, cz] = at(m, p.side), [lx, lz] = at(m + p.look, 0), [x, z, heading] = at(m + p.car, 0);
+    stand(world);
+    model.pose({ x, z, heading });
+    model.castShadow(SUN);
+    model.head.visible = true;
+    camera.position.set(cx, p.up, cz);
+    camera.lookAt(lx, 0.6, lz);
+    setView(40, 0.3);
+    draw();
+  }
+  function draw() {
+    world.follow(camera);
+    renderer.render(scene, camera);
+  }
+
+  // ===== LOOP =====
+  let last = 0, bank = 0, slowness = 0, film = false;
+  function frame(now) {
+    if (film) return;
+    requestAnimationFrame(frame);
+    const gap = now - last;
+    last = now;
+    if (gap <= 0 || gap > 1000) return;
+    const dt = Math.min(gap / 1000, 0.1);
+    if (game.racing && !game.paused) {
+      bank += dt;
+      while (bank >= STEP && game.racing) { bank -= STEP; stepOnce(); }
+      drawCar(Math.min(1, bank / STEP), dt);
+      drawHud();
+      if (game.race.phase === 'racing') game.frames.push(gap);
+      // Phone too slow? Draw fewer pixels. It never goes back up during a race.
+      slowness += (gap - slowness) * 0.03;
+      if (slowness > PICTURE.slowFrame && game.race.step > 120 && (sharp > PICTURE.softest || !game.simple)) {
+        if (sharp <= 1.3 && !game.simple) {      // still too slow: use cheaper light on the car
+          game.simple = true;
+          model.simplify();
+        } else {
+          sharp = Math.max(PICTURE.softest, sharp * 0.85);
+          resize();
+        }
+        slowness = 0;
+      }
+    } else if (game.mode === 'photo') {
+      drawPhoto(photo);
+      return;
+    } else if (!game.race || $('menu').className === 'start') {
+      drawStart(now);
+    }
+    draw();
+    if (!game.loadedIn) { game.loadedIn = performance.now() / 1000; root.dataset.ready = '1'; }
+  }
+
+  // ===== START =====
+  addEventListener('resize', resize);
+  resize();
+  // Draw the race once while the page still loads, so the first race starts without a jerk.
+  stand(world);
+  game.race = newRace(track);
+  remember();
+  drawCar(1, 0.016);
+  draw();
+  chase.ready = false;
+  showStart();
+  if (mode === 'photo') {
+    $('menu').hidden = true;
+    root.addEventListener('click', () => { photo = (photo % PHOTOS.length) + 1; });
+  } else if (mode === 'test') begin('test');
+  else if (mode === 'replay') begin('replay', runFromText(runText));
+  requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });
+
+  // For tests and for filming a saved run frame by frame.
+  window.marwar = {
+    version: VERSION, game, track, model, scene: () => scene, errors, thumbs, input, begin, checkRun, runFromText, runToText, renderer,
+    photo(n) { $('menu').hidden = true; $('hud').hidden = true; $('controls').hidden = true; film = true; drawPhoto(n); },
+    filmStart(text, sharpness = 1, cockpit = false) { film = true; sharp = sharpness; game.cockpit = cockpit; resize(); begin('replay', runFromText(text)); bank = 0; },
+    quick(steps) { for (let i = 0; i < steps && game.racing; i++) stepOnce(); },   // moves on without drawing
+    filmFrame(fps = 60) {                      // moves the race by one film frame and draws it
+      bank += 1 / fps;
+      while (bank >= STEP - 1e-9 && game.racing) { bank -= STEP; stepOnce(); }
+      drawCar(Math.max(0, bank / STEP), 1 / fps);
+      drawHud();
+      draw();
+      return game.racing;
+    },
+  };
+}
