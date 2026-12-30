@@ -9,16 +9,16 @@
 <link rel="modulepreload" href="lib/three.module.min.js">
 <link rel="modulepreload" href="lib/three.core.min.js">
 <!-- Files of the newest version, so the browser fetches everything at once -->
-<link rel="modulepreload" href="v06/screen.js">
-<link rel="modulepreload" href="v06/sim.js">
-<link rel="modulepreload" href="v06/tuning.js">
-<link rel="modulepreload" href="v06/car.js">
-<link rel="modulepreload" href="v06/rivals.js">
-<link rel="modulepreload" href="v06/pack.js">
-<link rel="modulepreload" href="v06/world.js">
-<link rel="modulepreload" href="v06/tools.js">
-<link rel="modulepreload" href="v06/place.js">
-<link rel="modulepreload" href="v06/sound.js">
+<link rel="modulepreload" href="v07/screen.js">
+<link rel="modulepreload" href="v07/sim.js">
+<link rel="modulepreload" href="v07/tuning.js">
+<link rel="modulepreload" href="v07/car.js">
+<link rel="modulepreload" href="v07/rivals.js">
+<link rel="modulepreload" href="v07/pack.js">
+<link rel="modulepreload" href="v07/world.js">
+<link rel="modulepreload" href="v07/tools.js">
+<link rel="modulepreload" href="v07/place.js">
+<link rel="modulepreload" href="v07/sound.js">
 <link rel="preload" href="lib/teko-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #0b1b4d; color-scheme: dark; }
@@ -32,7 +32,7 @@
 <script type="module">
 // Opens the newest version. Old versions stay in their own folders.
 // Endings for the link:  #v01  #v01-photo-1 (to 6)  #v01-test  #run-v01-1 (a saved run)
-const VERSIONS = ['v01', 'v02', 'v03', 'v04', 'v05', 'v06'];
+const VERSIONS = ['v01', 'v02', 'v03', 'v04', 'v05', 'v06', 'v07'];
 
 const name = location.hash.slice(1);
 const run = name.match(/^run-(v\d+)-(\d+)$/);

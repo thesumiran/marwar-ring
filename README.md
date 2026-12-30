@@ -4,14 +4,14 @@ A small 3D racing game for mobile browsers, set in the Rajasthan desert. Three l
 
 **[Play it here](https://thesumiran.github.io/marwar-ring/)**, free, nothing to install.
 
-Claude Opus 5.6 wrote all of the code. I tested every version and said what felt wrong. The first version and all three rounds were built in one day, 29 December 2026.
+Claude Opus 5.6 wrote all of the code. I tested every version and said what felt wrong. The first version and all three rounds (v01 to v06) were built in one day, 29 December 2026.
 
 ## How to play
 
 1. Open [the game](https://thesumiran.github.io/marwar-ring/) in Chrome on a phone and hold the phone sideways.
 2. Left thumb: slide to steer.
 3. Right thumb: hold Go, or press Brake.
-4. You start last. My best lap is 1:19.443.
+4. You start last. My best lap is 1:19.443, driven in [v06](https://thesumiran.github.io/marwar-ring/#v06).
 
 ## See how it grew
 
@@ -25,6 +25,7 @@ Every version is still here, and you can play each one:
 | [v04](https://thesumiran.github.io/marwar-ring/#v04) | Tyres that slide, braking signs, engine sound, lap times |
 | [v05](https://thesumiran.github.io/marwar-ring/#v05) | Dunes, a fort, kerbs and a blue village |
 | [v06](https://thesumiran.github.io/marwar-ring/#v06) | Five rivals |
+| [v07](https://thesumiran.github.io/marwar-ring/#v07) | A round steering wheel, and the car turns faster |
 | [Replay](https://thesumiran.github.io/marwar-ring/#run-v06-1) | My first race against the rivals, driven again by the game |
 
 ## Where things are
