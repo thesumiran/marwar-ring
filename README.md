@@ -11,7 +11,7 @@ Claude Opus 5.6 wrote all of the code. I tested every version and said what felt
 1. Open [the game](https://thesumiran.github.io/marwar-ring/) in Chrome on a phone and hold the phone sideways.
 2. Left thumb: slide to steer.
 3. Right thumb: hold Go, or press Brake.
-4. You start last. My best lap is 1:19.443, driven in [v06](https://thesumiran.github.io/marwar-ring/#v06).
+4. You start last. My best lap is 1:19.130, driven in v08. In v06 it was 1:19.443.
 
 ## See how it grew
 
@@ -26,6 +26,7 @@ Every version is still here, and you can play each one:
 | [v05](https://thesumiran.github.io/marwar-ring/#v05) | Dunes, a fort, kerbs and a blue village |
 | [v06](https://thesumiran.github.io/marwar-ring/#v06) | Five rivals |
 | [v07](https://thesumiran.github.io/marwar-ring/#v07) | A round steering wheel, and the car turns faster |
+| [v08](https://thesumiran.github.io/marwar-ring/#v08) | Calmer steering, and the car helps you to straighten after a corner |
 | [Replay](https://thesumiran.github.io/marwar-ring/#run-v06-1) | My first race against the rivals, driven again by the game |
 
 ## Where things are
